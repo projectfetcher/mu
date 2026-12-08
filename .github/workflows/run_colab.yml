@@ -1,10 +1,6 @@
-name: Run Kenya MimusJobs
+name: Run Mauritius MimusJobs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/run_colab.yml
   schedule:
     - cron: "38 0,12 * * *"
   workflow_dispatch:
@@ -24,6 +20,7 @@ jobs:
       WP_BASE_URL: ${{ secrets.WP_BASE_URL }}
       WP_USERNAME: ${{ secrets.WP_USERNAME }}
       WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      INTERNAL_BOT_KEY: ${{ secrets.INTERNAL_BOT_KEY }}
 
     steps:
       - name: Checkout repository
