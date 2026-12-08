@@ -640,7 +640,11 @@ def paraphrase_tagline(text: str) -> str:
 # ════════════════════════════════════════════════════════════════════════════
 def wp_headers():
     token = base64.b64encode(f"{WP_USERNAME}:{WP_APP_PASSWORD}".encode()).decode()
-    return {"Authorization": f"Basic {token}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Basic {token}", "Content-Type": "application/json"}
+    internal_key = os.environ.get("INTERNAL_BOT_KEY", "")
+    if internal_key:
+        headers["X-Internal-Auth"] = internal_key
+    return headers
 
 def upload_logo(logo_url: str):
     logo_url = sanitize_text(logo_url, is_url=True)
@@ -656,7 +660,7 @@ def upload_logo(logo_url: str):
         h["Content-Disposition"] = f"attachment; filename={logo_url.split('/')[-1]}"
         h["Content-Type"] = img.headers.get("content-type", "image/jpeg")
         r = requests.post(WP_MEDIA_URL, headers=h, data=img.content,
-                          auth=(WP_USERNAME, WP_APP_PASSWORD), timeout=15, verify=False)
+                          auth=(WP_USERNAME, WP_APP_PASSWORD), timeout=15, allow_redirects=False)
         r.raise_for_status()
         return r.json().get("id")
     except Exception as e:
@@ -669,7 +673,7 @@ def get_or_create_term(taxonomy_url: str, name: str):
     slug = re.sub(r"[^a-z0-9-]", "-", name.lower().strip())
     try:
         r = requests.get(f"{taxonomy_url}?slug={slug}",
-                         headers=wp_headers(), timeout=10, verify=False)
+                         headers=wp_headers(), timeout=10, allow_redirects=False)
         terms = r.json()
         if isinstance(terms, list) and terms:
             return terms[0]["id"]
@@ -680,7 +684,7 @@ def get_or_create_term(taxonomy_url: str, name: str):
                           json={"name": name, "slug": slug},
                           headers=wp_headers(),
                           auth=(WP_USERNAME, WP_APP_PASSWORD),
-                          timeout=10, verify=False)
+                          timeout=10, allow_redirects=False)
         return r.json().get("id")
     except Exception as e:
         logger.error(f"Term create error '{name}': {e}")
@@ -693,7 +697,7 @@ def save_company(company_data: dict):
     slug = re.sub(r"[^a-z0-9-]", "-", name.lower())
     try:
         r = requests.get(f"{WP_COMPANY_URL}?slug={slug}",
-                         headers=wp_headers(), timeout=10, verify=False)
+                         headers=wp_headers(), timeout=10, allow_redirects=False)
         posts = r.json()
         if isinstance(posts, list) and posts:
             logger.info(f"⏭ Company exists: {name}")
@@ -719,7 +723,7 @@ def save_company(company_data: dict):
     }
     try:
         r = requests.post(WP_COMPANY_URL, json=payload, headers=wp_headers(),
-                          auth=(WP_USERNAME, WP_APP_PASSWORD), timeout=15, verify=False)
+                          auth=(WP_USERNAME, WP_APP_PASSWORD), timeout=15, allow_redirects=False)
         r.raise_for_status()
         post = r.json()
         logger.info(f"✅ Company posted: {name} → ID {post.get('id')}")
@@ -733,7 +737,7 @@ def save_job(row: pd.Series, title: str, description: str) -> tuple:
     for jt_label in ["Full Time", "Part Time", "Contract",
                      "Temporary", "Freelance", "Internship", "Volunteer"]:
         get_or_create_term(f"{WP_BASE}/job_listing_type", jt_label)
-    location    = sanitize_text(str(row.get("Job Location", "Nigeria")))
+    location    = sanitize_text(str(row.get("Job Location", "Mauritius")))
     raw_type    = sanitize_text(str(row.get("Job Type", "Full-time")))
     job_type_s  = normalise_job_type(raw_type)
     company     = sanitize_text(str(row.get("Company Name", "")))
@@ -759,7 +763,7 @@ def save_job(row: pd.Series, title: str, description: str) -> tuple:
         return None, None
     slug = re.sub(r"[^a-z0-9-]", "-", title.lower())[:80]
     try:
-        r = requests.get(f"{WP_URL}?slug={slug}", headers=h, timeout=10, verify=False)
+        r = requests.get(f"{WP_URL}?slug={slug}", headers=h, timeout=10, allow_redirects=False)
         posts = r.json()
         if isinstance(posts, list) and posts:
             logger.info(f"⏭ Job already on WP: {title}")
@@ -804,7 +808,7 @@ def save_job(row: pd.Series, title: str, description: str) -> tuple:
         try:
             r = requests.post(WP_URL, json=payload, headers=h,
                               auth=(WP_USERNAME, WP_APP_PASSWORD),
-                              timeout=20, verify=False)
+                              timeout=20, allow_redirects=False)
             r.raise_for_status()
             post = r.json()
             logger.info(f"✅ Job posted: '{title}' → WP ID {post.get('id')}")
@@ -1014,6 +1018,6 @@ def process_sheet():
 # STEP 13 — Entry point
 # ════════════════════════════════════════════════════════════════════════════
 if __name__ == "__main__":
-    print("\n🚀 Nigeria MimusJobs — Starting with Mistral API…\n")
+    print("\n🚀 Mauritius MimusJobs — Starting with Mistral API…\n")
     process_sheet()
     print("\n✅ Done. All jobs processed.")
