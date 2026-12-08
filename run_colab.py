@@ -85,10 +85,10 @@ def get_secret(name: str, fallback: str = "") -> str:
     )
 
 # ── Load all secrets ──────────────────────────────────────────────────────
-MISTRAL_API_KEY = get_secret("MISTRAL_API_KEY")
+MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY", "").strip()
 MISTRAL_MODEL   = "mistral-small-latest"
 MISTRAL_URL     = "https://api.mistral.ai/v1/chat/completions"
-SHEET_ID        = get_secret("SHEET_ID")
+SHEET_ID        = os.environ.get("SHEET_ID", "").strip()
 SHEET_GID       = "0"
 _WP_BASE        = get_secret("WP_BASE_URL")
 WP_BASE         = _WP_BASE.strip().rstrip("/")
@@ -101,7 +101,7 @@ WP_USERNAME     = get_secret("WP_USERNAME")
 WP_APP_PASSWORD = get_secret("WP_APP_PASSWORD")
 
 # ── Non-sensitive config ──────────────────────────────────────────────────
-PROCESSED_IDS_FILE = "nigeria_processed_job_ids.csv"
+PROCESSED_IDS_FILE = "mauritius_processed_job_ids.csv"
 JOB_TYPE_MAPPING = {
     "full-time": "full-time", "full time": "full-time", "fulltime": "full-time",
     "part-time": "part-time", "part time": "part-time", "parttime": "part-time",
@@ -278,6 +278,8 @@ def make_job_id(row: pd.Series, idx: int) -> str:
 # STEP 7 — Duplicate tracker
 # ════════════════════════════════════════════════════════════════════════════
 def _init_tracker():
+    if not os.path.exists(PROCESSED_IDS_FILE) and os.path.exists("nigeria_processed_job_ids.csv"):
+        os.replace("nigeria_processed_job_ids.csv", PROCESSED_IDS_FILE)
     if not os.path.exists(PROCESSED_IDS_FILE):
         pd.DataFrame(columns=[
             "Job ID", "Job URL", "Job Title", "Company Name",
@@ -286,7 +288,8 @@ def _init_tracker():
 
 def load_processed_ids() -> tuple:
     _init_tracker()
-    df = pd.read_csv(PROCESSED_IDS_FILE)
+    df = pd.read_csv(PROCESSED_IDS_FILE, dtype=str, keep_default_na=False)
+    df = df[df["Status"].str.split("|", n=1).str[0] == "posted"]
     return (
         set(df["Job ID"].fillna("").astype(str)),
         set(df.get("Job URL", pd.Series()).fillna("").astype(str)),
@@ -848,12 +851,84 @@ def searchCompanyDetails(companyName: str) -> str:
 # ════════════════════════════════════════════════════════════════════════════
 # STEP 12 — Core processing
 # ════════════════════════════════════════════════════════════════════════════
+MYJOB_API = "https://app.myjob.mu/api/job-board/jobs"
+
+
+def myjob_date(value, prefix, date_format):
+    try:
+        return datetime.strptime(str(value).removeprefix(prefix), date_format).date().isoformat()
+    except ValueError:
+        return ""
+
+
+def myjob_record(job):
+    from bs4 import BeautifulSoup
+
+    job_id = job.get("id")
+    slug = job.get("slug") or ""
+    description = BeautifulSoup(job.get("description") or "", "html.parser").get_text("\n", strip=True)
+    if not isinstance(job_id, int) or not re.fullmatch(r"[a-z0-9-]+", slug) or not description or not job.get("title"):
+        return None
+    deadline = myjob_date(job.get("closingAt"), "Closing ", "%d/%m/%Y")
+    if deadline and deadline < datetime.now().date().isoformat():
+        return None
+    company = job.get("company") or {}
+    url = f"https://myjob.mu/jobs/{slug}-{job_id}"
+    return {
+        "Job Title": job["title"],
+        "Job Type": job.get("jobType") or "",
+        "Job Location": job.get("location") or "Mauritius",
+        "Job Field": (job.get("category") or {}).get("name") or "",
+        "Date Posted": myjob_date(job.get("postedAt"), "Posted ", "%b %d, %Y"),
+        "Deadline": deadline,
+        "Job Description": description,
+        "Application": url,
+        "Company Name": company.get("name") or "",
+        "Company Logo": company.get("logo") or "",
+        "Company Industry": company.get("industry") or "",
+        "Job URL": url,
+        "Salary Range": job.get("salaryRange") or "" if job.get("showSalary") else "",
+    }
+
+
+def fetch_myjob_records(processed_urls):
+    try:
+        response = requests.get(MYJOB_API, timeout=20)
+        response.raise_for_status()
+        jobs = response.json().get("hydra:member", [])
+    except (requests.RequestException, ValueError, AttributeError) as error:
+        logger.warning("Myjob.mu listing feed failed: %s", error)
+        return []
+    records = []
+    for item in jobs[:16]:
+        job_id = item.get("id")
+        if not isinstance(job_id, int) or f"https://myjob.mu/jobs/{item.get('slug')}-{job_id}" in processed_urls:
+            continue
+        try:
+            response = requests.get(f"{MYJOB_API}/{job_id}", timeout=20)
+            response.raise_for_status()
+            record = myjob_record(response.json())
+            if record:
+                records.append(record)
+        except (requests.RequestException, ValueError, TypeError, AttributeError) as error:
+            logger.warning("Myjob.mu vacancy %s failed: %s", job_id, error)
+        time.sleep(1.5)
+    return records
+
+
 def process_sheet():
-    df_raw = fetch_sheet_as_df(SHEET_ID, SHEET_GID)
-    df = map_columns(df_raw)
-    print_column_mapping(df)
-    df.reindex(columns=APPSCRIPT_COLUMNS, fill_value="").to_csv("jobs.csv", index=False, encoding="utf-8")
+    inputs = []
+    if SHEET_ID:
+        try:
+            sheet = map_columns(fetch_sheet_as_df(SHEET_ID, SHEET_GID))
+            print_column_mapping(sheet)
+            inputs.append(sheet)
+        except Exception as error:
+            logger.warning("Google Sheet source failed: %s", error)
     processed_ids, processed_urls = load_processed_ids()
+    inputs.append(pd.DataFrame(fetch_myjob_records(processed_urls), columns=APPSCRIPT_COLUMNS))
+    df = pd.concat(inputs, ignore_index=True).reindex(columns=APPSCRIPT_COLUMNS).fillna("")
+    df.to_csv("jobs.csv", index=False, encoding="utf-8")
     print(f"📋 {len(processed_ids)} jobs already in tracker.")
     print_tracker_summary()
     processed_companies = set()
@@ -903,9 +978,15 @@ def process_sheet():
             save_company(company_data)
             processed_companies.add(company)
         print(f"\n ✍️  Paraphrasing with Mistral…")
-        new_title = paraphrase_title(title)
-        new_desc  = paraphrase_description(desc)
+        new_title = paraphrase_title(title) if MISTRAL_API_KEY else title
+        new_desc  = paraphrase_description(desc) if MISTRAL_API_KEY else desc
         _upsert_row(job_id, {"Status": "paraphrased"})
+        from html import escape
+
+        is_email = not application.startswith(("http://", "https://"))
+        target = f"mailto:{application}" if is_email else application
+        label = "Email your application" if is_email else "Open the application page"
+        new_desc += f'<p><strong>How to apply</strong><br><a href="{escape(target, quote=True)}">{label}</a></p>'
         print(f"\n 📤 Posting to WordPress…")
         post_id, post_url = save_job(row, new_title, new_desc)
         if post_id:
