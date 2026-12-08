@@ -41,5 +41,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: processed-jobs-tracker
-          path: kenya_processed_job_ids.csv
+          path: |
+            jobs.csv
+            kenya_processed_job_ids.csv
           retention-days: 30
