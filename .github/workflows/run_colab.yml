@@ -5,6 +5,10 @@ on:
     - cron: "38 0,12 * * *"
   workflow_dispatch:
 
+concurrency:
+  group: mu-job-publication
+  cancel-in-progress: false
+
 jobs:
   run-jobs:
     runs-on: ubuntu-latest
@@ -33,6 +37,13 @@ jobs:
         run: |
           python -c "import nltk; nltk.download('punkt_tab', quiet=True); nltk.download('averaged_perceptron_tagger', quiet=True)"
 
+      - name: Restore publication tracker
+        uses: actions/cache@v4
+        with:
+          path: mauritius_processed_job_ids.csv
+          key: jobs-tracker-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: jobs-tracker-
+
       - name: Run job script
         run: python run_colab.py
 
@@ -43,5 +54,5 @@ jobs:
           name: processed-jobs-tracker
           path: |
             jobs.csv
-            kenya_processed_job_ids.csv
+            mauritius_processed_job_ids.csv
           retention-days: 30
